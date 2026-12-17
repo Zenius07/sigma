@@ -46,7 +46,7 @@
             color: white;
         }
 
-        #screenbg {
+        .screenbg {
             position: fixed;
             left: 0;
             top: 0;
@@ -54,10 +54,17 @@
             height: 100%;
             object-fit: cover;
             z-index: -1;
+            opacity: 0;
+            transition: opacity 1s ease-in-out;
+        }
+
+        /* активний кадр: проявляється і починає повільно наближатися/повертатися */
+        .screenbg.active {
+            opacity: 1;
             animation-name: screenturn;
             animation-duration: 10s;
             animation-timing-function: linear;
-            animation-iteration-count: infinite;
+            animation-fill-mode: forwards;
         }
 
         .stats {
@@ -128,6 +135,7 @@
 
         .snowflake {
             position: absolute;
+            top: 0;
             width: 4px;
             height: 4px;
             background: white;
@@ -139,11 +147,11 @@
 
         @keyframes fall {
             from {
-                top: -10px;
+                transform: translateY(-10px);
                 opacity: 1;
             }
             to {
-                top: 100vh;
+                transform: translateY(100vh);
                 opacity: 0;
             }
         }
@@ -151,7 +159,8 @@
 </head>
 <body>
     <div id="content">
-        <img id="screenbg" src="" alt="background">
+        <img class="screenbg" id="screenbg1" alt="">
+        <img class="screenbg" id="screenbg2" alt="">
         <div class="stats">
             <span id="curmap">Поточна мапа: 🤔</span>
         </div>
@@ -164,50 +173,22 @@
         </div>
     </div>
 
-    
-    <audio id="bgmusic" autoplay loop volume="0.5">
+    <audio id="bgmusic" loop preload="auto">
         <source src="music.mp3" type="audio/mpeg">
-        Ваш браузер не підтримує аудіо елемент.
     </audio>
 
-    
     <script>
+        // =========================================================
+        //  НАЛАШТУВАННЯ
+        // =========================================================
+        var MUSIC_VOLUME   = 0.15;   // гучність музики (0.0 - 1.0). Було 0.5
+        var MUSIC_FADE_IN  = 3000;   // плавне наростання музики, мс
+        var SLIDE_TIME     = 5000;   // скільки показується одна картинка, мс
+        var RULE_TIME      = 15000;  // як часто змінюється правило, мс
 
-        var screenshots = [
-          
-
-
-        "https://zenius07.github.io/sigma/papka/1.jpg",
-        "https://zenius07.github.io/sigma/papka/2.jpg",
-        "https://zenius07.github.io/sigma/papka/3.jpg",
-        "https://zenius07.github.io/sigma/papka/4.jpg",
-        "https://zenius07.github.io/sigma/papka/5.jpg",
-        "https://zenius07.github.io/sigma/papka/6.jpg",
-        "https://zenius07.github.io/sigma/papka/7.jpg",
-        "https://zenius07.github.io/sigma/papka/8.jpg",
-        "https://zenius07.github.io/sigma/papka/9.png",
-        "https://zenius07.github.io/sigma/papka/10.png",
-        "https://zenius07.github.io/sigma/papka/11.jpg",
-        "https://zenius07.github.io/sigma/papka/12.png",
-        "https://zenius07.github.io/sigma/papka/13.png",
-        "https://zenius07.github.io/sigma/papka/14.png",
-        "https://zenius07.github.io/sigma/papka/15.png",
-        "https://zenius07.github.io/sigma/papka/16.png",
-        "https://zenius07.github.io/sigma/papka/17.png",
-        "https://zenius07.github.io/sigma/papka/18.png",
-        "https://zenius07.github.io/sigma/papka/19.jpg",
-        "https://zenius07.github.io/sigma/papka/20.jpg",
-        "https://zenius07.github.io/sigma/papka/21.jpg",
-        "https://zenius07.github.io/sigma/papka/22.jpg",
-        "https://zenius07.github.io/sigma/papka/23.jpg",
-        "https://zenius07.github.io/sigma/papka/24.jpg",
-        "https://zenius07.github.io/sigma/papka/25.jpg",
-        "https://zenius07.github.io/sigma/papka/26.jpg",
-        "https://zenius07.github.io/sigma/papka/27.jpg",
-        "https://zenius07.github.io/sigma/papka/28.png",
-
-
-        ];
+        var GITHUB_USER    = "Zenius07";
+        var GITHUB_REPO    = "sigma";
+        var IMAGES_FOLDER  = "papka";
 
         var rules = [
             "1. Останнє слово за адміністрацією, у спірних ситуаціях адміністрація має вирішальне слово.",
@@ -219,40 +200,204 @@
             "7. Якщо ви будуєте базу, до неї повинен бути прийнамні 1 спосіб адекватно потрапити, наприклад пропи які можно зламати вибухівкою або кейпади які відкривають двері на тривалий час (не на 1 секунду)."
         ];
 
-        setInterval(setBackground, 3000);
-        function setBackground() {
-            var selected_screenshot = screenshots[Math.floor(Math.random() * screenshots.length)];
-            document.getElementById("screenbg").src = selected_screenshot;
+        // =========================================================
+        //  "Мішок" без повторів: видає елементи у випадковому порядку,
+        //  кожен по разу; коли всі показані — перемішує заново
+        //  (і стежить, щоб останній не повторився першим)
+        // =========================================================
+        function ShuffleBag(items) {
+            this.items = items.slice();
+            this.queue = [];
+            this.last = null;
+        }
+        ShuffleBag.prototype.next = function () {
+            if (this.items.length === 0) return null;
+            if (this.queue.length === 0) {
+                this.queue = this.items.slice();
+                for (var i = this.queue.length - 1; i > 0; i--) {
+                    var j = Math.floor(Math.random() * (i + 1));
+                    var t = this.queue[i]; this.queue[i] = this.queue[j]; this.queue[j] = t;
+                }
+                if (this.queue.length > 1 && this.queue[this.queue.length - 1] === this.last) {
+                    var tmp = this.queue[0];
+                    this.queue[0] = this.queue[this.queue.length - 1];
+                    this.queue[this.queue.length - 1] = tmp;
+                }
+            }
+            this.last = this.queue.pop();
+            return this.last;
+        };
+        ShuffleBag.prototype.remove = function (item) {
+            this.items = this.items.filter(function (x) { return x !== item; });
+            this.queue = this.queue.filter(function (x) { return x !== item; });
+        };
+
+        // =========================================================
+        //  Список картинок: автоматично з папки на GitHub
+        // =========================================================
+        var IMAGE_EXT = /\.(jpe?g|png|gif|webp)$/i;
+
+        // 1) Через GitHub API — бачить усі файли в папці, з будь-якими іменами
+        function loadImagesFromGitHub(onDone) {
+            var xhr = new XMLHttpRequest();
+            xhr.open("GET", "https://api.github.com/repos/" + GITHUB_USER + "/" + GITHUB_REPO +
+                            "/contents/" + IMAGES_FOLDER, true);
+            xhr.timeout = 5000;
+            xhr.onload = function () {
+                var list = [];
+                if (xhr.status === 200) {
+                    try {
+                        var files = JSON.parse(xhr.responseText);
+                        for (var i = 0; i < files.length; i++) {
+                            if (files[i].type === "file" && IMAGE_EXT.test(files[i].name)) {
+                                list.push(IMAGES_FOLDER + "/" + files[i].name);
+                            }
+                        }
+                    } catch (e) {}
+                }
+                onDone(list);
+            };
+            xhr.onerror = xhr.ontimeout = function () { onDone([]); };
+            xhr.send();
         }
 
-        setInterval(writeRandomRule, 15000);
+        // 2) Запасний варіант (якщо GitHub API недоступний або ліміт запитів):
+        //    перебирає 1, 2, 3... з різними розширеннями, поки номери не закінчаться
+        function loadImagesByNumbers(onDone) {
+            var exts = ["jpg", "png", "JPG", "jpeg", "PNG", "webp"];
+            var list = [];
+            var misses = 0;
+
+            function tryNumber(n) {
+                if (misses >= 3) { onDone(list); return; } // 3 номери поспіль немає — кінець
+                tryExt(n, 0);
+            }
+            function tryExt(n, e) {
+                if (e >= exts.length) { misses++; tryNumber(n + 1); return; }
+                var url = IMAGES_FOLDER + "/" + n + "." + exts[e];
+                var img = new Image();
+                img.onload = function () { list.push(url); misses = 0; tryNumber(n + 1); };
+                img.onerror = function () { tryExt(n, e + 1); };
+                img.src = url;
+            }
+            tryNumber(1);
+        }
+
+        function loadImageList(onDone) {
+            loadImagesFromGitHub(function (list) {
+                if (list.length > 0) { onDone(list); return; }
+                loadImagesByNumbers(onDone);
+            });
+        }
+
+        // =========================================================
+        //  Слайд-шоу: картинка спершу повністю завантажується,
+        //  потім плавно проявляється поверх попередньої
+        // =========================================================
+        var layers = [document.getElementById("screenbg1"), document.getElementById("screenbg2")];
+        var activeLayer = 0;
+        var imageBag = null;
+        var slideTimer = null;
+
+        function showImage(url) {
+            var next = layers[1 - activeLayer];
+            var cur = layers[activeLayer];
+
+            next.src = url;
+            // перезапуск анімації наближення для нового кадру
+            next.classList.remove("active");
+            void next.offsetWidth;
+            next.classList.add("active");
+            cur.classList.remove("active");
+
+            activeLayer = 1 - activeLayer;
+        }
+
+        function nextSlide() {
+            var url = imageBag.next();
+            if (!url) return;
+
+            var loader = new Image();
+            loader.onload = function () {
+                showImage(url);
+                slideTimer = setTimeout(nextSlide, SLIDE_TIME);
+            };
+            loader.onerror = function () {
+                imageBag.remove(url); // бита картинка — більше не показуємо
+                slideTimer = setTimeout(nextSlide, 100);
+            };
+            loader.src = url;
+        }
+
+        loadImageList(function (list) {
+            if (list.length === 0) return;
+            imageBag = new ShuffleBag(list);
+            nextSlide();
+        });
+
+        // =========================================================
+        //  Правила (теж без повторів)
+        // =========================================================
+        var ruleBag = new ShuffleBag(rules);
         function writeRandomRule() {
-            var selected_rule = rules[Math.floor(Math.random() * rules.length)];
-            document.getElementById("random_rule").innerHTML = selected_rule;
+            document.getElementById("random_rule").textContent = ruleBag.next();
         }
-        
-        function GameDetails( servername, serverurl, mapname, maxplayers, steamid, gamemode, volume, language ) {
-            document.getElementById("curmap").innerHTML = "Поточна мапа: " + mapname;
+        writeRandomRule();
+        setInterval(writeRandomRule, RULE_TIME);
+
+        // =========================================================
+        //  Інформація від Garry's Mod
+        //  volume — гучність гри (0..1), музика підлаштовується під неї
+        // =========================================================
+        var gameVolume = 1;
+
+        function GameDetails(servername, serverurl, mapname, maxplayers, steamid, gamemode, volume, language) {
+            document.getElementById("curmap").textContent = "Поточна мапа: " + mapname;
+
+            var v = parseFloat(volume);
+            if (!isNaN(v)) {
+                gameVolume = Math.max(0, Math.min(1, v));
+                if (!fading) music.volume = MUSIC_VOLUME * gameVolume;
+            }
         }
-        
-        // Створення сніжинок
-        for (let i = 0; i < 50; i++) {
-            let snow = document.createElement('div');
-            snow.className = 'snowflake';
-            snow.style.left = Math.random() * 100 + '%';
-            snow.style.animationDuration = (Math.random() * 5 + 5) + 's';
-            snow.style.animationDelay = Math.random() * 5 + 's';
+
+        // =========================================================
+        //  Музика: стартує з нуля і плавно наростає до MUSIC_VOLUME
+        // =========================================================
+        var music = document.getElementById("bgmusic");
+        var fading = false;
+
+        function startMusic() {
+            music.volume = 0;
+            var p = music.play();
+            if (p && p.catch) {
+                // браузер заборонив автозапуск — увімкнемо після першого кліку
+                p.catch(function () {
+                    document.addEventListener("click", startMusic, { once: true });
+                });
+            }
+
+            fading = true;
+            var started = Date.now();
+            var fade = setInterval(function () {
+                var k = Math.min(1, (Date.now() - started) / MUSIC_FADE_IN);
+                music.volume = MUSIC_VOLUME * gameVolume * k;
+                if (k >= 1) { clearInterval(fade); fading = false; }
+            }, 50);
+        }
+        startMusic();
+
+        // =========================================================
+        //  Сніжинки
+        // =========================================================
+        for (var i = 0; i < 50; i++) {
+            var snow = document.createElement("div");
+            snow.className = "snowflake";
+            snow.style.left = Math.random() * 100 + "%";
+            snow.style.animationDuration = (Math.random() * 5 + 5) + "s";
+            snow.style.animationDelay = Math.random() * 5 + "s";
             document.body.appendChild(snow);
         }
-
-        
-        // Встановлення гучності музики
-        document.getElementById('bgmusic').volume = 0.5;
-        
-        
-        setBackground();
-        writeRandomRule();
-        
     </script>
 </body>
 </html>
